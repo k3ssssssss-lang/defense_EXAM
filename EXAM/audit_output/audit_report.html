@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ExamClient 监考日志自动审核与风险打分报告</title>
+<style>
+  :root {
+    --bg: #f6f8fa; --surface: #ffffff; --muted: #f1f5f9; --border: #e2e8f0;
+    --text: #0f172a; --sub: #475569; --dim: #94a3b8;
+    --accent: #2563eb; --accent-bg: #eff6ff;
+    --high: #b91c1c; --high-bg: #fee2e2; --high-bd: #fca5a5;
+    --susp: #b45309; --susp-bg: #fef3c7; --susp-bd: #fcd34d;
+    --notice: #0369a1; --notice-bg: #e0f2fe; --notice-bd: #7dd3fc;
+    --pass: #15803d; --pass-bg: #dcfce7; --pass-bd: #86efac;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 20; }
+  .topbar h1 { margin: 0; font-size: 18px; }
+  .topbar .meta { font-size: 12px; color: var(--sub); }
+  .wrap { max-width: 1460px; margin: 18px auto; padding: 0 20px 30px; }
+  .kpis { display: grid; grid-template-columns: repeat(5, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: .15s; }
+  .kpi:hover { border-color: #94a3b8; transform: translateY(-1px); }
+  .kpi .lbl { font-size: 12px; color: var(--sub); }
+  .kpi .val { font-size: 26px; font-weight: 700; margin-top: 4px; }
+  .toolbar { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  .toolbar input, .toolbar select { height: 34px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; background: #fff; color: var(--text); }
+  .toolbar input { flex: 1; min-width: 220px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 1080px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; background: var(--muted); color: var(--sub); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tr.row { cursor: pointer; }
+  tr.row:hover { background: #f8fafc; }
+  tr.row.active { background: var(--accent-bg); }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+  .pill.high { color: var(--high); background: var(--high-bg); border-color: var(--high-bd); }
+  .pill.suspicious { color: var(--susp); background: var(--susp-bg); border-color: var(--susp-bd); }
+  .pill.notice { color: var(--notice); background: var(--notice-bg); border-color: var(--notice-bd); }
+  .pill.pass { color: var(--pass); background: var(--pass-bg); border-color: var(--pass-bd); }
+  .tag { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; background: var(--muted); color: var(--sub); border: 1px solid var(--border); margin: 2px 4px 2px 0; }
+  .detail { padding: 18px; position: sticky; top: 72px; max-height: calc(100vh - 92px); overflow-y: auto; }
+  .detail h2 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .submeta { font-size: 12px; color: var(--sub); margin-bottom: 14px; line-height: 1.6; }
+  .finding { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; border-left: 4px solid var(--accent); background: #fff; }
+  .finding.high { border-left-color: var(--high); background: #fff8f8; }
+  .finding.medium { border-left-color: var(--susp); background: #fffcf3; }
+  .finding .fhdr { display: flex; justify-content: space-between; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .finding .fsum { font-size: 13px; color: var(--text); margin-bottom: 6px; }
+  .finding .fev { font-family: Consolas, monospace; font-size: 11.5px; color: var(--sub); background: var(--muted); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+  .tl-item { font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 142px 86px 1fr; gap: 8px; align-items: baseline; }
+  .tl-item.high { background: #fff5f5; color: var(--high); }
+  .tl-item.warn { background: #fffbeb; color: #92400e; }
+  .mono { font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div>
+    <h1>ExamClient 考务日志自动打分与作弊定位报告</h1>
+    <div class="meta">数据源：E:\1\EXAM\session_events.log · 生成时间：2026-12-06 08:58:36</div>
+  </div>
+  <div class="meta">共审核 <b>3</b> 份记录 · 点击任意行查看作弊问题与精确时间线</div>
+</div>
+
+<div class="wrap">
+  <div class="kpis">
+    <div class="kpi" onclick="setLevel('all')"><div class="lbl">全部考生/会话</div><div class="val">3</div></div>
+    <div class="kpi" onclick="setLevel('high')"><div class="lbl">高风险 (≥80分)</div><div class="val" style="color:var(--high)">0</div></div>
+    <div class="kpi" onclick="setLevel('suspicious')"><div class="lbl">中风险 (50–79分)</div><div class="val" style="color:var(--susp)">1</div></div>
+    <div class="kpi" onclick="setLevel('notice')"><div class="lbl">低风险 (20–49分)</div><div class="val" style="color:var(--notice)">0</div></div>
+    <div class="kpi" onclick="setLevel('pass')"><div class="lbl">正常 (&lt;20分)</div><div class="val" style="color:var(--pass)">2</div></div>
+  </div>
+
+  <div class="toolbar">
+    <input id="q" type="text" placeholder="搜索考生名、问题标签、进程名（如 wechat、claude、snippingtool）..." oninput="renderTable()" />
+    <select id="lvl" onchange="renderTable()">
+      <option value="all">全部风险等级</option>
+      <option value="high">仅看高风险</option>
+      <option value="suspicious">仅看中风险</option>
+      <option value="notice">仅看低风险</option>
+      <option value="pass">仅看正常</option>
+    </select>
+    <select id="tag" onchange="renderTable()">
+      <option value="all">全部问题类型</option>
+      <option value="可疑悬浮窗/遮挡">可疑悬浮窗/遮挡</option><option value="可疑进程行为信号">可疑进程行为信号</option><option value="系统含虚拟键鼠驱动(未启用)">系统含虚拟键鼠驱动(未启用)</option><option value="考中新开第三方软件">考中新开第三方软件</option>
+    </select>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>考生 / 会话</th>
+            <th>风险分</th>
+            <th>定级</th>
+            <th>定位问题标签</th>
+            <th>切屏/离屏</th>
+            <th>交卷</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="card detail" id="detail">
+      <div class="submeta">请在左侧选择一名考生或一次会话查看详细扣分依据与时间线。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const DATA = [{"id": 0, "candidate": "session_events · 会话#3", "source_file": "E:\\1\\EXAM\\session_events.log", "start_time": "2026-12-06 08:50:26.406", "end_time": "2026-12-06 08:51:24.444", "is_dev": false, "submitted": true, "forced_submit": false, "exam_score": "0/100", "answered": "0/6", "focus_loss": 0, "away_sec": 0.0, "risk_score": 70, "risk_level": "中风险", "risk_key": "suspicious", "tags": ["可疑悬浮窗/遮挡", "可疑进程行为信号", "考中新开第三方软件"], "findings": [{"category": "可疑悬浮窗/遮挡", "severity": "high", "points": 35, "summary": "检测到悬浮窗、外部防截屏窗或高危窗口重叠作答区", "evidences": ["[08:50:56] wujie.exe (O-T(置顶窗口)、O-N(免激活悬浮窗)、O-L(半透明/分层窗))"]}, {"category": "可疑进程行为信号", "severity": "medium", "points": 20, "summary": "检测到可疑进程行为信号（如 wujie.exe: NV(缺失版本信息)、TW(置顶窗口)）", "evidences": ["[08:51:02] wujie.exe (6884) +NV(缺失版本信息)、TW(置顶窗口) =40"]}, {"category": "考中新开第三方软件", "severity": "low", "points": 10, "summary": "考中新启动非白名单第三方进程", "evidences": ["[08:50:36] ecagent.exe (21120)"]}, {"category": "系统含虚拟键鼠驱动(未启用)", "severity": "info", "points": 5, "summary": "基线检测到虚拟键鼠驱动 (LdVMou/ChangZhi、LdVKbd/ChangZhi)，但考中未实际触发输入", "evidences": []}], "timeline": [{"time": "2026-12-06 08:50:26.406", "code": "EV-001", "desc": "客户端启动", "detail": "P=1 D=0", "severity": "info"}, {"time": "2026-12-06 08:50:26.406", "code": "EV-611", "desc": "会话门禁检查", "detail": "R=0 P=1", "severity": "info"}, {"time": "2026-12-06 08:50:26.409", "code": "EV-199", "desc": "虚拟机检测汇总", "detail": "A=0 B=0 BLK=0", "severity": "info"}, {"time": "2026-12-06 08:50:26.561", "code": "EV-022", "desc": "防截屏开启 (完全隐藏)", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:26.561", "code": "EV-010", "desc": "键鼠低级钩子就绪", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:26.561", "code": "EV-012", "desc": "Raw Input 注册成功", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:26.561", "code": "EV-610", "desc": "远程桌面状态变化", "detail": "0", "severity": "warn"}, {"time": "2026-12-06 08:50:26.564", "code": "EV-620", "desc": "输入设备基线扫描", "detail": "N=22 V=2", "severity": "info"}, {"time": "2026-12-06 08:50:26.566", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=0 \\\\?\\ROOT#MOUSE#0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd} (LdVMou/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:50:26.567", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=1 \\\\?\\ROOT#KEYBOARD#0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} (LdVKbd/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:50:26.590", "code": "EV-401", "desc": "开启竞赛锁定 (WFP策略)", "detail": "N-ON I1 D1 K0", "severity": "info"}, {"time": "2026-12-06 08:50:29.332", "code": "EV-330", "desc": "进程行为评分上升", "detail": "server.exe (13340) +NV,UP =30", "severity": "warn"}, {"time": "2026-12-06 08:50:29.333", "code": "EV-330", "desc": "进程行为评分上升", "detail": "vmware-hostd.exe (31472) +LS,NV =30", "severity": "warn"}, {"time": "2026-12-06 08:50:29.333", "code": "EV-330", "desc": "进程行为评分上升", "detail": "nvidia share.exe (32300) +NL,NV =75", "severity": "warn"}, {"time": "2026-12-06 08:50:36.333", "code": "EV-312", "desc": "考中新增第三方进程", "detail": "ecagent.exe (21120)", "severity": "warn"}, {"time": "2026-12-06 08:50:48.830", "code": "EV-330", "desc": "进程行为评分上升", "detail": "flclashhelperservice.exe (5748) +NV,US =35", "severity": "warn"}, {"time": "2026-12-06 08:50:48.830", "code": "EV-330", "desc": "进程行为评分上升", "detail": "clash-verge-service.exe (5708) +NV,US =35", "severity": "warn"}, {"time": "2026-12-06 08:50:56.586", "code": "EV-503", "desc": "可疑悬浮窗/外部防截屏遮挡", "detail": "wujie.exe {LDNetworkErrorTip} [O-T] [O-N] [O-L]", "severity": "high"}, {"time": "2026-12-06 08:51:02.332", "code": "EV-330", "desc": "进程行为评分上升", "detail": "wujie.exe (6884) +NV,TW =40", "severity": "warn"}, {"time": "2026-12-06 08:51:10.945", "code": "EV-505", "desc": "遮罩页点击关闭冲突程序", "detail": "wujie.exe", "severity": "info"}, {"time": "2026-12-06 08:51:14.345", "code": "EV-506", "desc": "遮罩页关闭结果", "detail": "C=1 A=0 O=0 M=0", "severity": "info"}, {"time": "2026-12-06 08:51:14.354", "code": "EV-500", "desc": "遮罩复检通过恢复", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:51:21.095", "code": "EV-900", "desc": "提交答卷汇总", "detail": "S=0/100 A=0/6 I=0 V=0 F=0", "severity": "info"}, {"time": "2026-12-06 08:51:21.095", "code": "EV-910", "desc": "停止巡检统计", "detail": "F=0 AW=0s", "severity": "info"}, {"time": "2026-12-06 08:51:24.444", "code": "EV-999", "desc": "程序退出汇总", "detail": "IM=0 IK=0 RN=0 VI=0 FL=0 OV=1 TP=0", "severity": "info"}]}, {"id": 1, "candidate": "session_events · 会话#2", "source_file": "E:\\1\\EXAM\\session_events.log", "start_time": "2026-12-06 08:50:09.907", "end_time": "2026-12-06 08:50:18.980", "is_dev": false, "submitted": true, "forced_submit": false, "exam_score": "0/100", "answered": "0/6", "focus_loss": 0, "away_sec": 0.0, "risk_score": 15, "risk_level": "正常", "risk_key": "pass", "tags": ["考中新开第三方软件"], "findings": [{"category": "考中新开第三方软件", "severity": "low", "points": 10, "summary": "考中新启动非白名单第三方进程", "evidences": ["[08:50:16] ecagent.exe (31920)"]}, {"category": "系统含虚拟键鼠驱动(未启用)", "severity": "info", "points": 5, "summary": "基线检测到虚拟键鼠驱动 (LdVMou/ChangZhi、LdVKbd/ChangZhi)，但考中未实际触发输入", "evidences": []}], "timeline": [{"time": "2026-12-06 08:50:09.907", "code": "EV-001", "desc": "客户端启动", "detail": "P=1 D=0", "severity": "info"}, {"time": "2026-12-06 08:50:09.907", "code": "EV-611", "desc": "会话门禁检查", "detail": "R=0 P=1", "severity": "info"}, {"time": "2026-12-06 08:50:09.910", "code": "EV-199", "desc": "虚拟机检测汇总", "detail": "A=0 B=0 BLK=0", "severity": "info"}, {"time": "2026-12-06 08:50:10.055", "code": "EV-022", "desc": "防截屏开启 (完全隐藏)", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:10.055", "code": "EV-010", "desc": "键鼠低级钩子就绪", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:10.055", "code": "EV-012", "desc": "Raw Input 注册成功", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:50:10.055", "code": "EV-610", "desc": "远程桌面状态变化", "detail": "0", "severity": "warn"}, {"time": "2026-12-06 08:50:10.058", "code": "EV-620", "desc": "输入设备基线扫描", "detail": "N=22 V=2", "severity": "info"}, {"time": "2026-12-06 08:50:10.060", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=0 \\\\?\\ROOT#MOUSE#0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd} (LdVMou/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:50:10.061", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=1 \\\\?\\ROOT#KEYBOARD#0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} (LdVKbd/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:50:10.086", "code": "EV-401", "desc": "开启竞赛锁定 (WFP策略)", "detail": "N-ON I1 D1 K0", "severity": "info"}, {"time": "2026-12-06 08:50:12.832", "code": "EV-330", "desc": "进程行为评分上升", "detail": "server.exe (13340) +NV,UP =30", "severity": "warn"}, {"time": "2026-12-06 08:50:12.832", "code": "EV-330", "desc": "进程行为评分上升", "detail": "vmware-hostd.exe (31472) +LS,NV =30", "severity": "warn"}, {"time": "2026-12-06 08:50:12.832", "code": "EV-330", "desc": "进程行为评分上升", "detail": "nvidia share.exe (32300) +NL,NV =75", "severity": "warn"}, {"time": "2026-12-06 08:50:16.086", "code": "EV-312", "desc": "考中新增第三方进程", "detail": "ecagent.exe (31920)", "severity": "warn"}, {"time": "2026-12-06 08:50:18.044", "code": "EV-900", "desc": "提交答卷汇总", "detail": "S=0/100 A=0/6 I=0 V=0 F=0", "severity": "info"}, {"time": "2026-12-06 08:50:18.044", "code": "EV-910", "desc": "停止巡检统计", "detail": "F=0 AW=0s", "severity": "info"}, {"time": "2026-12-06 08:50:18.980", "code": "EV-999", "desc": "程序退出汇总", "detail": "IM=0 IK=0 RN=0 VI=0 FL=0 OV=0 TP=0", "severity": "info"}]}, {"id": 2, "candidate": "session_events · 会话#1", "source_file": "E:\\1\\EXAM\\session_events.log", "start_time": "2026-12-06 08:49:54.632", "end_time": "2026-12-06 08:50:01.864", "is_dev": false, "submitted": true, "forced_submit": false, "exam_score": "0/100", "answered": "0/6", "focus_loss": 0, "away_sec": 0.0, "risk_score": 5, "risk_level": "正常", "risk_key": "pass", "tags": ["系统含虚拟键鼠驱动(未启用)"], "findings": [{"category": "系统含虚拟键鼠驱动(未启用)", "severity": "info", "points": 5, "summary": "基线检测到虚拟键鼠驱动 (LdVMou/ChangZhi、LdVKbd/ChangZhi)，但考中未实际触发输入", "evidences": []}], "timeline": [{"time": "2026-12-06 08:49:54.632", "code": "EV-001", "desc": "客户端启动", "detail": "P=1 D=0", "severity": "info"}, {"time": "2026-12-06 08:49:54.632", "code": "EV-611", "desc": "会话门禁检查", "detail": "R=0 P=1", "severity": "info"}, {"time": "2026-12-06 08:49:54.636", "code": "EV-199", "desc": "虚拟机检测汇总", "detail": "A=0 B=0 BLK=0", "severity": "info"}, {"time": "2026-12-06 08:49:54.783", "code": "EV-022", "desc": "防截屏开启 (完全隐藏)", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:49:54.783", "code": "EV-010", "desc": "键鼠低级钩子就绪", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:49:54.783", "code": "EV-012", "desc": "Raw Input 注册成功", "detail": "", "severity": "info"}, {"time": "2026-12-06 08:49:54.783", "code": "EV-610", "desc": "远程桌面状态变化", "detail": "0", "severity": "warn"}, {"time": "2026-12-06 08:49:54.786", "code": "EV-620", "desc": "输入设备基线扫描", "detail": "N=22 V=2", "severity": "info"}, {"time": "2026-12-06 08:49:54.788", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=0 \\\\?\\ROOT#MOUSE#0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd} (LdVMou/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:49:54.789", "code": "EV-623", "desc": "存在虚拟键鼠驱动", "detail": "T=1 \\\\?\\ROOT#KEYBOARD#0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd} (LdVKbd/ChangZhi)", "severity": "warn"}, {"time": "2026-12-06 08:49:54.813", "code": "EV-401", "desc": "开启竞赛锁定 (WFP策略)", "detail": "N-ON I1 D1 K5", "severity": "info"}, {"time": "2026-12-06 08:49:57.826", "code": "EV-330", "desc": "进程行为评分上升", "detail": "server.exe (13340) +NV,UP =30", "severity": "warn"}, {"time": "2026-12-06 08:49:57.826", "code": "EV-330", "desc": "进程行为评分上升", "detail": "vmware-hostd.exe (31472) +LS,NV =30", "severity": "warn"}, {"time": "2026-12-06 08:49:57.826", "code": "EV-330", "desc": "进程行为评分上升", "detail": "nvidia share.exe (32300) +NL,NV =75", "severity": "warn"}, {"time": "2026-12-06 08:49:58.995", "code": "EV-900", "desc": "提交答卷汇总", "detail": "S=0/100 A=0/6 I=0 V=0 F=0", "severity": "info"}, {"time": "2026-12-06 08:49:58.995", "code": "EV-910", "desc": "停止巡检统计", "detail": "F=0 AW=0s", "severity": "info"}, {"time": "2026-12-06 08:50:01.864", "code": "EV-999", "desc": "程序退出汇总", "detail": "IM=0 IK=0 RN=0 VI=0 FL=0 OV=0 TP=0", "severity": "info"}]}];
+let selectedId = DATA.length ? DATA[0].id : null;
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function setLevel(v) {
+  document.getElementById('lvl').value = v;
+  renderTable();
+}
+
+function renderTable() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const lvl = document.getElementById('lvl').value;
+  const tag = document.getElementById('tag').value;
+  const tbody = document.getElementById('tbody');
+
+  const rows = DATA.filter(r => {
+    if (lvl !== 'all' && r.risk_key !== lvl) return false;
+    if (tag !== 'all' && !r.tags.includes(tag)) return false;
+    if (q) {
+      const blob = (r.candidate + ' ' + r.tags.join(' ') + ' ' + JSON.stringify(r.findings)).toLowerCase();
+      if (!blob.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (rows.length && !rows.some(r => r.id === selectedId)) {
+    selectedId = rows[0].id;
+  }
+
+  tbody.innerHTML = rows.map(r => `
+    <tr class="row ${r.id === selectedId ? 'active' : ''}" onclick="selectRow(${r.id})">
+      <td>
+        <b>${esc(r.candidate)}</b>
+        ${r.is_dev ? '<span class="tag">DEV</span>' : ''}
+        ${r.forced_submit ? '<span class="tag" style="color:var(--high);border-color:var(--high-bd)">强交</span>' : ''}
+        <div style="font-size:11px;color:var(--dim)">${esc(r.start_time)}</div>
+      </td>
+      <td><b style="font-size:15px">${r.risk_score}</b></td>
+      <td><span class="pill ${r.risk_key}">${esc(r.risk_level)}</span></td>
+      <td>${r.tags.length ? r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('') : '<span style="color:var(--dim)">无异常</span>'}</td>
+      <td>${r.focus_loss}次 / ${r.away_sec}s</td>
+      <td>${r.submitted ? esc(r.exam_score) : '<span style="color:var(--dim)">未交卷</span>'}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px">无匹配记录</td></tr>';
+
+  renderDetail();
+}
+
+function selectRow(id) {
+  selectedId = id;
+  renderTable();
+}
+
+function renderDetail() {
+  const box = document.getElementById('detail');
+  const r = DATA.find(x => x.id === selectedId);
+  if (!r) {
+    box.innerHTML = '<div class="submeta">无选中记录</div>';
+    return;
+  }
+
+  const findingsHtml = r.findings.length
+    ? r.findings.map(f => `
+        <div class="finding ${f.severity}">
+          <div class="fhdr">
+            <span>${esc(f.category)}</span>
+            <span>+${f.points} 分</span>
+          </div>
+          <div class="fsum">${esc(f.summary)}</div>
+          ${f.evidences.length ? `<div class="fev">${f.evidences.map(esc).join('\n')}</div>` : ''}
+        </div>
+      `).join('')
+    : '<div class="finding"><b>未检测到异常作弊行为</b></div>';
+
+  const tlHtml = r.timeline.map(tl => `
+    <div class="tl-item ${tl.severity}">
+      <span class="mono">${esc(tl.time)}</span>
+      <span class="mono"><b>${esc(tl.code)}</b></span>
+      <span>${esc(tl.desc)}${tl.detail ? ' — <span class="mono" style="opacity:.85">' + esc(tl.detail) + '</span>' : ''}</span>
+    </div>
+  `).join('');
+
+  box.innerHTML = `
+    <h2>
+      <span>${esc(r.candidate)}</span>
+      <span class="pill ${r.risk_key}">${esc(r.risk_level)} · ${r.risk_score} 分</span>
+    </h2>
+    <div class="submeta">
+      时段：${esc(r.start_time)} ～ ${esc(r.end_time)}<br/>
+      切屏统计：${r.focus_loss} 次（累计离屏 ${r.away_sec} 秒） · 交卷情况：${r.submitted ? '已交卷 (客观分 ' + esc(r.exam_score) + ', 作答 ' + esc(r.answered) + ')' : '未交卷'}${r.forced_submit ? ' · <b style="color:var(--high)">切屏超限强制交卷</b>' : ''}<br/>
+      文件：<span class="mono">${esc(r.source_file)}</span>
+    </div>
+    <h3 style="font-size:14px;margin:10px 0 8px">问题定位与打分拆解</h3>
+    ${findingsHtml}
+    <h3 style="font-size:14px;margin:16px 0 8px">关键异常/运行时间线（共 ${r.timeline.length} 条）</h3>
+    <div style="border:1px solid var(--border);border-radius:8px;overflow:hidden">${tlHtml || '<div style="padding:12px;color:var(--dim)">无事件</div>'}</div>
+  `;
+}
+
+renderTable();
+</script>
+</body>
+</html>
